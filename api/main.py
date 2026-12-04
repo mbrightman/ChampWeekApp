@@ -284,7 +284,7 @@ async def get_bracket_data(group_id: str, date: str):
                     true_seed = get_true_seed(display_name, conf_seeds)
 
                 # Construct the high-res ESPN logo URL
-                logo_url = f"https://a.espncdn.com/i/teamlogos/ncaa/500/{team_id}.png" if team_id else ""
+                logo_url = f"https://a.espncdn.com/i/teamlogos/ncaa/500-dark/{team_id}.png" if team_id else ""
 
                 teams.append({
                     "id": team_id,
