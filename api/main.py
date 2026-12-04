@@ -6,6 +6,10 @@ import logging
 import os
 import re
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+EASTERN_TZ = ZoneInfo("America/New_York")
 
 # TO RUN: uvicorn main:app 
 
@@ -166,11 +170,40 @@ def is_conference_tournament_game(event: dict, target_conf_id: str) -> bool:
     return True
 
 
+# =============================================================================
+# DATE RANGE HELPERS
+# =============================================================================
+def get_months_in_range(start_str: str, end_str: str) -> list[str]:
+    """Return all unique YYYYMM strings covered by start_str..end_str."""
+    months = []
+    year, month = int(start_str[:4]), int(start_str[4:6])
+    end_year, end_month = int(end_str[:4]), int(end_str[4:6])
+
+    while (year, month) <= (end_year, end_month):
+        months.append(f"{year}{month:02d}")
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return months
+
+
+def is_in_date_range(iso_date: str, start_str: str, end_str: str) -> bool:
+    """Check if an ESPN UTC ISO timestamp falls within YYYYMMDD bounds in ET."""
+    if not iso_date:
+        return False
+    dt_utc = datetime.fromisoformat(iso_date.replace("Z", "+00:00"))
+    game_day = dt_utc.astimezone(EASTERN_TZ).strftime("%Y%m%d")
+    return start_str <= game_day <= end_str
+
+
 @app.get("/api/bracket/{group_id}")
 async def get_bracket_data(group_id: str, date: str):
     # --- 1. CACHE INTERCEPTOR ---
     current_time = time.time()
-    cached_entry = CACHE.get(group_id)
+    cache_key = f"{group_id}:{date}"
+    cached_entry = CACHE.get(cache_key)
 
     if cached_entry and (current_time - cached_entry["timestamp"] < CACHE_TTL_SECONDS):
         logger.info(f"⚡ Serving {group_id} from Cache!")
@@ -178,18 +211,37 @@ async def get_bracket_data(group_id: str, date: str):
 
     logger.info(f"🌐 Fetching {group_id} from ESPN API...")
 
-    url = (
-        f"https://site.api.espn.com/apis/site/v2/sports/basketball/"
-        f"mens-college-basketball/scoreboard"
-        f"?groups={group_id}&dates={date}&limit=50"
-    )
+    # Parse "20260309-20260316" (also supports single-day "20260309")
+    if "-" in date:
+        start_date, end_date = date.split("-", 1)
+    else:
+        start_date = end_date = date
+
+    months = get_months_in_range(start_date, end_date)
 
     try:
-        # Async HTTP Request via httpx
+        events = []
+        seen_ids = set()
+
+        # Async HTTP Request via httpx (query by month, filter to exact date range)
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(url)
-            response.raise_for_status()
-            raw_data = response.json()
+            for month in months:
+                url = (
+                    f"https://site.api.espn.com/apis/site/v2/sports/basketball/"
+                    f"mens-college-basketball/scoreboard"
+                    f"?groups={group_id}&dates={month}&limit=500"
+                )
+                response = await client.get(url)
+                response.raise_for_status()
+                raw_data = response.json()
+
+                for event in raw_data.get("events", []):
+                    event_id = event.get("id")
+                    if event_id in seen_ids:
+                        continue
+                    if is_in_date_range(event.get("date", ""), start_date, end_date):
+                        seen_ids.add(event_id)
+                        events.append(event)
 
         # Safely pull the conference name from JSON map
         conference_name = CONFERENCE_MAP.get(str(group_id), "Unknown")
@@ -197,8 +249,6 @@ async def get_bracket_data(group_id: str, date: str):
             logger.warning(f"⚠️ DATA DEFECT: Group ID {group_id} not mapped in CONFERENCE_MAP.")
 
         clean_games = []
-        events = raw_data.get("events", [])
-        
         conf_seeds = TOURNAMENT_SEEDS.get(conference_name, {})
 
         for event in events:
@@ -208,17 +258,17 @@ async def get_bracket_data(group_id: str, date: str):
 
             status_dict = event.get("status", {}).get("type", {})
             status = status_dict.get("shortDetail", "TBD")
-            is_live = status_dict.get("state") == "in" 
+            is_live = status_dict.get("state") == "in"
             game_date = event.get("date", "")
 
             competitions = event.get("competitions", [{}])
             broadcasts = competitions[0].get("broadcasts", []) if competitions else []
             network = ""
-            
+
             if broadcasts and isinstance(broadcasts, list):
                 names = broadcasts[0].get("names", [])
                 if names and len(names) > 0:
-                    network = names[0] 
+                    network = names[0]
 
             competitors = competitions[0].get("competitors", []) if competitions else []
             teams = []
@@ -233,16 +283,16 @@ async def get_bracket_data(group_id: str, date: str):
                 if true_seed == "-":
                     true_seed = get_true_seed(display_name, conf_seeds)
 
-                # --- NEW: Construct the high-res ESPN logo URL ---
+                # Construct the high-res ESPN logo URL
                 logo_url = f"https://a.espncdn.com/i/teamlogos/ncaa/500/{team_id}.png" if team_id else ""
 
                 teams.append({
                     "id": team_id,
-                    "name": short_name, 
+                    "name": short_name,
                     "seed": true_seed,
                     "score": team.get("score", "0"),
                     "winner": team.get("winner", False),
-                    "logo": logo_url, # <-- NEW
+                    "logo": logo_url,
                 })
 
             clean_games.append({
@@ -250,8 +300,8 @@ async def get_bracket_data(group_id: str, date: str):
                 "date": game_date,
                 "name": event.get("name", "Unknown Matchup"),
                 "status": status,
-                "is_live": is_live, 
-                "network": network, 
+                "is_live": is_live,
+                "network": network,
                 "teams": teams,
             })
 
@@ -264,7 +314,7 @@ async def get_bracket_data(group_id: str, date: str):
         }
 
         # --- 2. SAVE TO CACHE BEFORE RETURNING ---
-        CACHE[group_id] = {
+        CACHE[cache_key] = {
             "timestamp": current_time,
             "data": final_response
         }
