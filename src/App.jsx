@@ -385,7 +385,11 @@ const TeamRow = ({ team, isGhost, isLoser = false }) => {
                 alt={`${team.name} logo`}
                 loading="lazy"
                 onError={(e) => {
-                  e.currentTarget.style.display = 'none';
+                  if (e.currentTarget.src.includes('/500-dark/')) {
+                    e.currentTarget.src = e.currentTarget.src.replace('/500-dark/', '/500/');
+                  } else {
+                    e.currentTarget.style.display = 'none';
+                  }
                 }}
                 className={`w-5 h-5 md:w-6 md:h-6 object-contain drop-shadow-[0_0_2px_rgba(255,255,255,0.25)] ${
                   isLoser ? 'opacity-60 grayscale-[30%]' : ''
@@ -413,7 +417,7 @@ const TeamRow = ({ team, isGhost, isLoser = false }) => {
   );
 };
 
-const Matchup = ({ game }) => {
+const Matchup = ({ game, dataSlot }) => {
   if (game.isGhost) {
     return (
       <div className="relative flex items-center w-full my-2">
@@ -430,7 +434,7 @@ const Matchup = ({ game }) => {
   return (
     <div className="relative flex items-center w-full my-2">
       {/* Changed card border and background for dark mode */}
-      <div className="bg-slate-800 border border-slate-700 rounded-lg shadow-md overflow-hidden flex flex-col w-full shrink-0 relative z-10">
+      <div data-slot={dataSlot} className="bg-slate-800 border border-slate-700 rounded-lg shadow-md overflow-hidden flex flex-col w-full shrink-0 relative z-10">
         
         {/* --- LIVE HEADER BOX --- */}
         <div className="bg-slate-900/60 px-3 py-1 text-[10px] uppercase tracking-wider font-bold border-b border-slate-700 h-6 flex items-center justify-between">
@@ -473,25 +477,35 @@ const ChampionCard = ({ team }) => {
 
   return (
     <div className="flex-none w-[85vw] md:w-72 snap-center flex flex-col justify-center relative pl-4 md:pl-8">
-      <div className="bg-gradient-to-br from-slate-800 to-slate-900 border-2 border-yellow-500/50 rounded-xl shadow-[0_0_30px_rgba(234,179,8,0.15)] overflow-hidden flex flex-col w-full relative z-10 animate-fade-in-up">
-        
+      <div
+        data-champion="true"
+        className="bg-gradient-to-br from-slate-800 to-slate-900 border-2 border-yellow-500/50 rounded-xl shadow-[0_0_30px_rgba(234,179,8,0.15)] overflow-hidden flex flex-col w-full relative z-10 animate-fade-in-up"
+      >
         {/* Gold Header */}
         <div className="bg-yellow-500/10 px-4 py-3 text-center border-b border-yellow-500/20">
           <h3 className="text-yellow-500 font-black tracking-widest uppercase text-xs md:text-sm">
             🏆 Tournament Champion
           </h3>
         </div>
-        
-        {/* Team Details with Logo */}
+
+        {/* Team Details with Spotlight Backdrop */}
         <div className="p-6 md:p-8 flex flex-col items-center justify-center space-y-4 text-center">
-          
-          {/* NEW: High-Res Logo with subtle glow */}
           {team.logo && (
-            <img 
-              src={team.logo} 
-              alt={`${team.name} logo`} 
-              className="w-24 h-24 md:w-28 md:h-28 object-contain drop-shadow-[0_0_15px_rgba(255,255,255,0.15)]"
-            />
+            <div className="relative flex items-center justify-center p-4 rounded-full bg-gradient-to-b from-white/[0.08] to-white/[0.02] ring-1 ring-white/10 shadow-inner">
+              <div className="absolute inset-0 rounded-full bg-yellow-500/10 blur-xl pointer-events-none" />
+              <img
+                src={team.logo}
+                alt={`${team.name} logo`}
+                onError={(e) => {
+                  if (e.currentTarget.src.includes('/500-dark/')) {
+                    e.currentTarget.src = e.currentTarget.src.replace('/500-dark/', '/500/');
+                  } else {
+                    e.currentTarget.style.display = 'none';
+                  }
+                }}
+                className="relative w-24 h-24 md:w-28 md:h-28 object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+              />
+            </div>
           )}
 
           <div className="flex flex-col space-y-1">
@@ -505,13 +519,109 @@ const ChampionCard = ({ team }) => {
             )}
           </div>
         </div>
-        
       </div>
     </div>
   );
 };
 
-const TournamentBracket = ({ roundsData }) => {
+const TournamentBracket = ({ roundsData, conferenceId }) => {
+  const bracketRef = useRef(null);
+  const [connectors, setConnectors] = useState([]);
+  const [svgSize, setSvgSize] = useState({ width: 0, height: 0 });
+
+  const isReseeder = RESEEDING_CONFERENCES.includes(conferenceId);
+
+  // Detect champion
+  const finalRound = roundsData[roundsData.length - 1];
+  const championshipGame = finalRound?.slots.find((slot) => !slot.isGhost);
+  let champion = null;
+  if (championshipGame) {
+    if (championshipGame.topTeam?.winner) champion = championshipGame.topTeam;
+    if (championshipGame.bottomTeam?.winner) champion = championshipGame.bottomTeam;
+  }
+
+  useEffect(() => {
+    const container = bracketRef.current;
+    if (!container || roundsData.length === 0) {
+      setConnectors([]);
+      return;
+    }
+
+    const computeLines = () => {
+      const containerRect = container.getBoundingClientRect();
+      const scrollLeft = container.scrollLeft;
+      const scrollTop = container.scrollTop;
+      const paths = [];
+
+      const addPath = (fromEl, toEl, isGold = false) => {
+        if (!fromEl || !toEl) return;
+        const fromRect = fromEl.getBoundingClientRect();
+        const toRect = toEl.getBoundingClientRect();
+
+        const x1 = fromRect.right - containerRect.left + scrollLeft;
+        const y1 = fromRect.top + fromRect.height / 2 - containerRect.top + scrollTop;
+        const x2 = toRect.left - containerRect.left + scrollLeft;
+        const y2 = toRect.top + toRect.height / 2 - containerRect.top + scrollTop;
+        const midX = (x1 + x2) / 2;
+
+        const d =
+          Math.abs(y1 - y2) < 2
+            ? `M ${x1} ${y1} H ${x2}`
+            : `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+
+        paths.push({ d, isGold });
+      };
+
+      for (let r = 0; r < roundsData.length - 1; r++) {
+        const currSlots = roundsData[r].slots.length;
+        const nextSlots = roundsData[r + 1].slots.length;
+
+        // Skip re-seeded rounds (still connects Semifinals -> Championship)
+        if (isReseeder && nextSlots > 1) continue;
+
+        const isOneToOne = currSlots === nextSlots;
+        const isTwoToOne = currSlots === nextSlots * 2;
+        if (!isOneToOne && !isTwoToOne) continue;
+
+        roundsData[r].slots.forEach((slot, sIdx) => {
+          if (slot.isGhost) return;
+          const targetIdx = isOneToOne ? sIdx : Math.floor(sIdx / 2);
+          if (roundsData[r + 1].slots[targetIdx]?.isGhost) return;
+
+          const fromEl = container.querySelector(`[data-slot="${r}-${sIdx}"]`);
+          const toEl = container.querySelector(`[data-slot="${r + 1}-${targetIdx}"]`);
+          addPath(fromEl, toEl);
+        });
+      }
+
+      // Connect Championship -> Champion Card with a subtle gold line
+      if (champion) {
+        const lastRoundIdx = roundsData.length - 1;
+        const champSlotIdx = roundsData[lastRoundIdx].slots.findIndex((s) => !s.isGhost);
+        if (champSlotIdx !== -1) {
+          const fromEl = container.querySelector(`[data-slot="${lastRoundIdx}-${champSlotIdx}"]`);
+          const toEl = container.querySelector('[data-champion="true"]');
+          addPath(fromEl, toEl, true);
+        }
+      }
+
+      setSvgSize({
+        width: container.scrollWidth,
+        height: container.scrollHeight,
+      });
+      setConnectors(paths);
+    };
+
+    const rafId = requestAnimationFrame(computeLines);
+    const observer = new ResizeObserver(computeLines);
+    observer.observe(container);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [roundsData, conferenceId, isReseeder, Boolean(champion)]);
+
   if (roundsData.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -522,21 +632,13 @@ const TournamentBracket = ({ roundsData }) => {
     );
   }
 
-  // --- CHAMPION DETECTOR ---
-  // Grab the very last round (Championship) and find the non-ghost game
-  const finalRound = roundsData[roundsData.length - 1];
-  const championshipGame = finalRound?.slots.find(slot => !slot.isGhost);
-  
-  let champion = null;
-  if (championshipGame) {
-    if (championshipGame.topTeam?.winner) champion = championshipGame.topTeam;
-    if (championshipGame.bottomTeam?.winner) champion = championshipGame.bottomTeam;
-  }
-
   return (
-    <div className="flex-1 overflow-x-auto no-scrollbar snap-x snap-mandatory flex py-8 px-4 space-x-8">
+    <div
+      ref={bracketRef}
+      className="relative flex-1 overflow-x-auto no-scrollbar snap-x snap-mandatory flex py-8 px-4 space-x-8"
+    >
       {roundsData.map((round, roundIndex) => (
-        <div key={roundIndex} className="flex-none w-[85vw] md:w-72 snap-center flex flex-col relative">
+        <div key={roundIndex} className="flex-none w-[85vw] md:w-72 snap-center flex flex-col relative z-10">
           <div className="mb-6 text-center shrink-0">
             <h2 className="text-sm font-black text-slate-300 uppercase tracking-widest bg-slate-800 border border-slate-700 py-2 rounded-md">
               {round.roundName}
@@ -544,17 +646,39 @@ const TournamentBracket = ({ roundsData }) => {
           </div>
 
           <div className="flex-1 flex flex-col justify-around relative">
-            {round.slots.map((game) => (
-              <Matchup key={game.id} game={game} />
+            {round.slots.map((game, slotIndex) => (
+              <Matchup
+                key={game.id}
+                game={game}
+                dataSlot={`${roundIndex}-${slotIndex}`}
+              />
             ))}
           </div>
         </div>
       ))}
-      
-      {/* --- RENDER THE CHAMPION IF THEY EXIST --- */}
+
       {champion && <ChampionCard team={champion} />}
-      
+
       <div className="flex-none w-8" />
+
+      {/* SVG CONNECTOR OVERLAY */}
+      <svg
+        width={svgSize.width}
+        height={svgSize.height}
+        style={{ marginLeft: 0 }}
+        className="pointer-events-none absolute top-0 left-0 z-0"
+      >
+        {connectors.map((line, i) => (
+          <path
+            key={i}
+            d={line.d}
+            fill="none"
+            stroke={line.isGold ? '#eab308' : '#334155'}
+            strokeOpacity={line.isGold ? 0.5 : 0.9}
+            strokeWidth={2}
+          />
+        ))}
+      </svg>
     </div>
   );
 };
@@ -676,24 +800,30 @@ export default function App() {
           {/* 2. VERTICAL DIVIDER */}
           <div className="w-px h-6 bg-slate-700 shrink-0" />
 
-          {/* 3. HORIZONTAL SCROLLING TABS */}
-          <div 
-            ref={scrollContainerRef}
-            className="flex space-x-6 overflow-x-auto no-scrollbar pb-1">
-            {CONFERENCES.map((conf) => (
-              <button
-                key={conf.id}
-                id={`tab-${conf.id}`}
-                onClick={() => setActiveTab(conf)}
-                className={`text-sm font-bold whitespace-nowrap transition-colors border-b-2 ${
-                  activeTab.id === conf.id
-                    ? 'text-blue-400 border-blue-400'
-                    : 'text-slate-400 border-transparent hover:text-slate-200'
-                }`}
-              >
-                {conf.name}
-              </button>
-            ))}
+          {/* 3. HORIZONTAL SCROLLING TABS WITH FADE CUE */}
+          <div className="relative flex-1 min-w-0">
+            <div
+              ref={scrollContainerRef}
+              className="flex space-x-6 overflow-x-auto no-scrollbar pb-1 pr-10 relative scroll-smooth"
+            >
+              {CONFERENCES.map((conf) => (
+                <button
+                  key={conf.id}
+                  id={`tab-${conf.id}`}
+                  onClick={() => setActiveTab(conf)}
+                  className={`text-sm font-bold whitespace-nowrap transition-colors border-b-2 ${
+                    activeTab.id === conf.id
+                      ? 'text-blue-400 border-blue-400'
+                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                  }`}
+                >
+                  {conf.shortName || conf.name}
+                </button>
+              ))}
+            </div>
+
+            {/* Right-edge scroll hint */}
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-slate-950 via-slate-950/75 to-transparent" />
           </div>
 
         </div>
@@ -712,7 +842,7 @@ export default function App() {
           </p>
         </div>
       ) : (
-        <TournamentBracket roundsData={bracketData} />
+        <TournamentBracket roundsData={bracketData} conferenceId={activeTab.id} />
       )}
     </div>
   );
