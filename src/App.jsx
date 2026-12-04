@@ -326,6 +326,7 @@ const buildBracketRounds = (games, conferenceId) => {
           rawGame
             ? {
                 id: rawGame.id,
+                date: rawGame.date,
                 status: rawGame.status,
                 network: rawGame.network,
                 isLive: rawGame.is_live,
@@ -348,36 +349,64 @@ const buildBracketRounds = (games, conferenceId) => {
 // =============================================================================
 // COMPONENTS
 // =============================================================================
-const TeamRow = ({ team, isGhost }) => {
+const TeamRow = ({ team, isGhost, isLoser = false }) => {
   if (isGhost) {
-    return <div className="px-4 py-3 h-10 md:h-12 w-full" />;
+    return <div className="px-3 py-3 h-10 md:h-12 w-full" />;
   }
 
   const isTBD = team.name === 'TBD' || team.name === 'Unknown';
 
   return (
-    // Winners get a lighter gray background (slate-700) with bold white text.
-    // Standard teams get a darker background (slate-800) with off-white text.
-    <div className={`flex justify-between items-center px-4 py-3 h-10 md:h-12 transition-colors ${
-      team.winner ? 'bg-slate-700 font-bold text-white' : 'bg-slate-800 text-slate-200'
-    }`}>
-      <div className="flex items-center space-x-3 overflow-hidden">
-        
-        {/* NEW SEED BADGE */}
-        {(!isTBD && team.seed !== '-') ? (
+    <div
+      className={`flex justify-between items-center px-3 py-3 h-10 md:h-12 transition-colors border-l-2 ${
+        team.winner
+          ? 'bg-slate-700/90 border-blue-400 font-bold text-white'
+          : isLoser
+          ? 'bg-slate-800/80 border-transparent text-slate-400'
+          : 'bg-slate-800 border-transparent text-slate-200'
+      }`}
+    >
+      <div className="flex items-center space-x-2.5 overflow-hidden">
+        {/* SEED BADGE */}
+        {!isTBD && team.seed !== '-' ? (
           <span className="text-[10px] font-bold text-slate-400 bg-slate-900 rounded px-1.5 py-0.5 min-w-[20px] flex items-center justify-center shrink-0 shadow-inner">
             {team.seed}
           </span>
         ) : (
-          <span className="w-5 shrink-0" /> // Keeps spacing aligned if there is no seed
+          <span className="w-5 shrink-0" />
         )}
 
-        <span className={`text-sm md:text-base truncate ${isTBD ? 'italic text-slate-500 font-normal' : ''}`}>
+        {/* TEAM LOGO (Fixed-size box keeps all team names vertically aligned) */}
+        {!isTBD && (
+          <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+            {team.logo && (
+              <img
+                src={team.logo}
+                alt={`${team.name} logo`}
+                loading="lazy"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                className={`w-5 h-5 md:w-6 md:h-6 object-contain drop-shadow-[0_0_2px_rgba(255,255,255,0.25)] ${
+                  isLoser ? 'opacity-60 grayscale-[30%]' : ''
+                }`}
+              />
+            )}
+          </div>
+        )}
+
+        {/* TEAM NAME */}
+        <span
+          className={`text-sm md:text-base truncate ${
+            isTBD ? 'italic text-slate-500 font-normal' : ''
+          }`}
+        >
           {team.name}
         </span>
       </div>
-      
-      <span className="text-sm md:text-base ml-2 shrink-0">
+
+      {/* SCORE */}
+      <span className="text-sm md:text-base ml-2 shrink-0 tabular-nums">
         {!isTBD && team.score !== '0' ? team.score : ''}
       </span>
     </div>
@@ -430,10 +459,9 @@ const Matchup = ({ game }) => {
           )}
         </div>
 
-        <TeamRow team={game.topTeam} />
-        {/* Darkened the divider line */}
+        <TeamRow team={game.topTeam} isLoser={Boolean(game.bottomTeam?.winner && !game.topTeam?.winner)} />
         <div className="h-px w-full bg-slate-700" />
-        <TeamRow team={game.bottomTeam} />
+        <TeamRow team={game.bottomTeam} isLoser={Boolean(game.topTeam?.winner && !game.bottomTeam?.winner)} />
       </div>
     </div>
   );
